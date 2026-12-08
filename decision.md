@@ -517,9 +517,9 @@ Their thresholds are set at today's level so the gate can't go backwards. The mi
 
 | File | Tests | What they check |
 |---|---|---|
-| `pure-helpers.unit.test.ts` | 79 | **JWT:** round-trip, plus 11 kinds of invalid token (string payload, sub 0, negative or fractional sub, missing sub or role, unknown role, HS384, expired, tampered, empty). **Errors:** the HTTP status for each of the 27 error codes, the helper constructors, singular and plural messages for `insufficientStock`, and 9 `isUniqueViolation` cases. **Validation:** a null or missing body is parsed as `{}`, `(root)` and nested field paths, `queryBool`, pagination maths. **`paymentStatus`** at each threshold. **`isOverdue`** at the boundary (equal to now counts as overdue). Order visibility per role. `returnedQuantity` and `refundable`. **`parseIfMatch`:** 10 forms (`*` and lists are invalid). `etagOf`. **DTOs** never return `passwordHash`, `ratingSum`, `paymentId` or `providerRef`. **Mock provider:** succeed, decline, refund. `isStaff`. |
+| `pure-helpers.unit.test.ts` | 81 | **JWT:** round-trip, plus 11 kinds of invalid token (string payload, sub 0, negative or fractional sub, missing sub or role, unknown role, HS384, expired, tampered, empty). **Errors:** the HTTP status for each of the 27 error codes, the helper constructors, singular and plural messages for `insufficientStock`, and 9 `isUniqueViolation` cases. **Validation:** a null or missing body is parsed as `{}`, `(root)` and nested field paths, `queryBool`, pagination maths. **`paymentStatus`** at each threshold. **`isOverdue`** at the boundary (equal to now counts as overdue). Order visibility per role. `returnedQuantity` and `refundable`. **`parseIfMatch`:** 10 forms (`*` and lists are invalid). `etagOf`. **DTOs** never return `passwordHash`, `ratingSum`, `paymentId` or `providerRef`. **Mock provider:** succeed, decline, refund. `isStaff`. |
 | `idempotency.unit.test.ts` | 11 | First use creates a record for that user and route and stores the response. A missing or non-UUID key is rejected before touching the DB. A non-unique DB error is rethrown. **A record that vanishes between the insert and the read is retried.** **The engine gives up after 3 attempts with `IN_PROGRESS`.** **Losing the race to take over a stale lock gives `IN_PROGRESS`.** A completed record with no stored status replays as 200. No body is stored as `null`. A failing handler releases the key. The fingerprint ignores key order at every depth, but array order and value types count. Purge cutoff is 30 days. |
-| `middleware-config.unit.test.ts` | 17 | `requireRole` with no user attached gives `FORBIDDEN`. `currentUser` with no user gives `UNAUTHENTICATED`. Error envelope: `details` appear only when set. All 4 body-parser error types are handled. Unknown errors (Error, a string, null, an unknown `type`) give 500 `INTERNAL` with the message hidden and the error logged. **Env:** an invalid environment logs the problem fields and exits with code 1. Defaults and number coercion. |
+| `middleware-config.unit.test.ts` | 15 | `requireRole` with no user attached gives `FORBIDDEN`. `currentUser` with no user gives `UNAUTHENTICATED`. Error envelope: `details` appear only when set. All 4 body-parser error types are handled. Unknown errors (Error, a string, null, an unknown `type`) give 500 `INTERNAL` with the message hidden and the error logged. **Env:** an invalid environment logs the problem fields and exits with code 1. Defaults and number coercion. |
 | `sweeper.unit.test.ts` | 5 | Runs at start, then every 60 s, and `stop()` ends it. A slow run makes the next ticks skip. A failed run is logged and the next tick still runs. Purges are logged only when something was purged. The timer is `unref`'d so it doesn't keep the process alive. |
 
 **Result:** 246 tests: 245 pass and 1 is an expected failure (B-1). Coverage is **99.1% lines, 98.8% statements, 98.2% functions, 97.8% branches**. `lib/idempotency.ts`, `lib/auth.ts` and `middleware/auth.ts` are now at 100% branch coverage, so the temporary floors from D-49 are removed.
@@ -556,7 +556,7 @@ Their thresholds are set at today's level so the gate can't go backwards. The mi
 4. `npm run test:coverage`
 
 The last step runs every integration and unit test (247 tests) and enforces the phase 3 thresholds in `vitest.config.ts` (D-51). A failing test or a missed threshold fails the job. Rate limits are raised for tests by `tests/setupEnv.ts`, so CI needs no extra environment variables.
-**Triggers:** every pull request, and pushes to `main`.
+**Triggers:** every pull request, and pushes to `main`. The local branch was renamed from `master` to `main` so that pushes trigger CI.
 **To make it a merge gate:** mark the `Backend (typecheck, build, test)` job as a required status check in the branch protection settings for `main`. That's a GitHub setting, not part of the repo.
 **Result when D-53 was written:** 247 of 247 tests passed. Coverage was 99.3% lines, 99.1% statements, 98.6% functions and 98.2% branches.
 
@@ -566,7 +566,6 @@ The last step runs every integration and unit test (247 tests) and enforces the 
 
 Testing:
 
-- The local branch is `master`, but CI runs on pushes to `main` and on pull requests. Should we rename `master` to `main`, or add `master` to the push trigger?
 - Should there be a "last active admin" rule? Two admins can currently disable each other at the same moment and lock everyone out. The seed script is the only way to recover.
 
 Release 2:

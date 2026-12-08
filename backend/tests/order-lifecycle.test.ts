@@ -123,7 +123,9 @@ describe('payments (mock provider)', () => {
 describe('payment deadline (fake clock, D-43)', () => {
   it('still payable 1 ms before the deadline', async () => {
     const { c, order } = await pendingOrder();
-    advanceClock(new Date(order.expiresAt).getTime() - Date.now() - 1);
+    // Set an absolute time: computing an offset from Date.now() drifts by the ms that pass in between.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(order.expiresAt).getTime() - 1);
     expect((await pay(c.auth, order.id)).body.status).toBe('SUCCEEDED');
   });
 
