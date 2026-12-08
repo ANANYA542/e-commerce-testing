@@ -140,6 +140,10 @@ describe('checkout success', () => {
       status: 'PENDING_PAYMENT', paymentStatus: 'UNPAID', customerId: c.user.id, placedBy: c.user.id,
       totalItems: 6, totalCents: 1100, paidCents: 0, refundedCents: 0, paidAt: null,
     });
+    // G-7: timestamps are ISO-8601 in UTC (spec §2).
+    const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+    expect(o.placedAt).toMatch(isoUtc);
+    expect(o.expiresAt).toMatch(isoUtc);
     const deadline = new Date(o.expiresAt).getTime() - before;
     expect(deadline).toBeGreaterThanOrEqual(15 * 60_000 - 1000);
     expect(deadline).toBeLessThanOrEqual(15 * 60_000 + 5000);
@@ -323,6 +327,11 @@ describe('order visibility', () => {
     expect((await api().get(`/api/v1/orders/${own.id}`).set(admin.auth)).status).toBe(200);
     expect((await api().get('/api/v1/orders/999999').set(admin.auth)).status).toBe(404);
     expect((await api().get('/api/v1/orders?status=LOST').set(admin.auth)).status).toBe(400);
+    // G-7: order lists page like every other list (spec §2).
+    const page2 = await api().get('/api/v1/orders?pageSize=1&page=2').set(admin.auth);
+    expect(page2.body.meta).toEqual({ page: 2, pageSize: 1, total: 3 });
+    expect(page2.body.data).toHaveLength(1);
+    expect((await api().get('/api/v1/orders?pageSize=101').set(admin.auth)).status).toBe(400);
     expect((await api().get('/api/v1/orders')).status).toBe(401);
   });
 });

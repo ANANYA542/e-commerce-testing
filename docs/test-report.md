@@ -2,7 +2,7 @@
 
 This report explains, in plain English, what every test in `backend/tests/` does and why it matters. The [decision log](../decision.md) (D-39 to D-53) records how the tests were planned.
 
-**Total: 160 tests, all passing.** 135 integration tests, 8 end-to-end tests and 17 unit tests.
+**Total: 243 tests, all passing.** 217 integration tests, 9 end-to-end tests and 17 unit tests.
 **Coverage:** the tests run 99.3% of the code's lines and 97.8% of its decision points (the "if this, else that" branches).
 
 ## Words used in this report
@@ -131,7 +131,7 @@ This report explains, in plain English, what every test in `backend/tests/` does
 | **Race:** adding to cart 5 times at once | (This test **found bug B-1**, now fixed.) 5 quick "add 1" clicks give a cart line of exactly 5, with no errors. | Fast clicking never loses items or crashes. |
 | **Race:** fast adds can't overfill a line | 6 quick "add 2" clicks on a stock of 7 end at 6. Quick adds of 400 stop at 800, never past 999. | Limits still hold under fast clicking. |
 
-### 4. Paying, deadlines, cancelling and shipping (`order-lifecycle.test.ts`, 22 tests)
+### 4. Paying, deadlines, cancelling and shipping (`order-lifecycle.test.ts`, 23 tests)
 
 | Test | What it does | Why it matters |
 |---|---|---|
@@ -173,7 +173,7 @@ This report explains, in plain English, what every test in `backend/tests/` does
 | **Race:** 6 refunds at once | 6 refunds of 700 on a 2000 order, all together. Exactly 2 succeed (1400 total). | Can't over-refund by clicking fast. |
 | **Race:** refund vs cancel | 4 times, a 1500 refund and a cancel happen together. The total refunded is always exactly 2000. | Cancel and refund together can't over-refund. |
 
-### 6. Returns (`returns.test.ts`, 15 tests)
+### 6. Returns (`returns.test.ts`, 16 tests)
 
 | Test | What it does | Why it matters |
 |---|---|---|
@@ -226,9 +226,25 @@ This report explains, in plain English, what every test in `backend/tests/` does
 
 ---
 
+### 8a. The database's own safety rules (`db-constraints.test.ts`, 10 tests)
+
+Writes bad data straight into the database (negative stock, a cart quantity of 0 or 1000, a duplicate email and so on) and checks that the database itself refuses it. This is the last line of defence if the app code ever has a bug.
+
+### 8b. Retry protection on every endpoint (`idempotency-endpoints.test.ts`, 25 tests)
+
+For each of the six "do something" actions (checkout, pay, refund, request a return, receive a return, adjust stock), it checks four things: sending the same request again gives the same answer, the same key with a different body is refused, five copies sent at once only act once, and a rejected request doesn't use up the key. It also checks that retrying a declined payment doesn't charge again.
+
+### 8c. Who can do what, and does the API match its documentation (`permissions-contract.test.ts`, 45 tests)
+
+Tries every one of the 43 API actions as a guest, a customer, an operator and an admin, and checks that each person is let in or kept out exactly as the spec says. It also fails if someone adds a new action without adding it to this table.
+
+Separately, every answer the server gives during **all** the integration tests is checked against `docs/openapi.yaml`. If the code and the documentation disagree, the test fails. This check found 8 error answers the documentation was missing, and they have now been added. A small test also proves the checker really does catch mistakes.
+
+Also added: three background cleaners running at once never release the same order twice, and receiving a return while customers are buying the same product keeps the stock records correct.
+
 ## End-to-end tests
 
-### 9. Full journeys against the running server (`e2e/journeys.e2e.test.ts`, 8 tests)
+### 9. Full journeys against the running server (`e2e/journeys.e2e.test.ts`, 9 tests: the 8 journeys, plus a check that running the seed script twice creates no duplicates)
 
 Before these tests run, the real seed script creates the first admin and three sample products (mug, T-shirt, notebook). Then the real server starts on its own, with its background cleaner running every second.
 
@@ -292,6 +308,7 @@ These use a pretend database to create rare situations on purpose.
 | B-1 | Clicking "add to cart" several times quickly could crash (error 500) and lose items. | **Fixed** (D-52). A test now guards against it coming back. |
 | Flaky test | The "still payable 1 ms before the deadline" test sometimes failed. The test, not the app, was wrong: it read the clock twice, and the millisecond in between pushed the fake time onto the deadline. | **Fixed** in the test. It now sets an exact time. |
 | Dead code | Two unused functions (`assertOrderVisible`, `isStaff`) were found. | **Removed.** |
+| Docs drift | The API documentation was missing 8 kinds of error answer that the server really gives. | **Fixed** in `docs/openapi.yaml`. |
 | Open rule | Two admins could disable each other at the same moment and lock everyone out. | Not a bug in the code. A business rule still to be decided (see open questions in the decision log). |
 
 ## Not tested yet, on purpose

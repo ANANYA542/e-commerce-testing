@@ -104,6 +104,8 @@ describe('POST /auth/login', () => {
     expect(payload).toMatchObject({ sub: String(user.id), role: 'OPERATOR' });
     expect(payload.exp! - payload.iat!).toBe(3600);
     expect(res.body.user.passwordHash).toBeUndefined();
+    // G-7: login emails are trimmed and lowercased too (spec §13).
+    expect((await login('  Op@Example.com  ', PASSWORD)).status).toBe(200);
   });
 
   it('wrong password, unknown email and disabled account give the same INVALID_CREDENTIALS', async () => {

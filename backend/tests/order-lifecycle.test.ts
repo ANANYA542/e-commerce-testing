@@ -349,6 +349,27 @@ describe('lifecycle races', () => {
     }
   });
 
+  it('G-3: three sweepers running at once (several server instances) expire each order exactly once', async () => {
+    const c = await makeUser('CUSTOMER');
+    const p = await makeProduct({ stockQuantity: 100 });
+    const past = new Date(Date.now() - MIN);
+    for (let i = 0; i < 50; i++) {
+      await prisma.order.create({
+        data: {
+          customerId: c.user.id, placedById: c.user.id, totalItems: 1, totalCents: 1000, expiresAt: past,
+          items: { create: [{ productId: p.id, sku: p.sku, name: p.name, unitPriceCents: 1000, quantity: 1, lineTotalCents: 1000 }] },
+        },
+      });
+    }
+    await prisma.product.update({ where: { id: p.id }, data: { stockQuantity: 50 } }); // 50 reserved by the orders above
+
+    const counts = await Promise.all([sweepExpiredOrders(), sweepExpiredOrders(), sweepExpiredOrders()]);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(50);
+    expect(await prisma.order.count({ where: { status: 'EXPIRED' } })).toBe(50);
+    expect(await prisma.inventoryAdjustment.count({ where: { reason: 'ORDER_RELEASE' } })).toBe(50);
+    expect(await stockOf(p.id)).toBe(100);
+  });
+
   it('cancel racing the sweeper on an overdue order: stock released exactly once', async () => {
     const { c, p, order } = await pendingOrder(3);
     await makeOverdue(order.id);

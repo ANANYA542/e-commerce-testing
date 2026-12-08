@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  api, authFor, checkout, expectLedgerReconciles, expectMoneyConsistent, fulfilledOrder, key, makeProduct, makeUser, pay, prisma, resetDb, stockOf,
+  addToCart, api, authFor, checkout, expectLedgerReconciles, expectMoneyConsistent, fulfilledOrder, key, makeProduct, makeUser, pay, prisma, resetDb, stockOf,
 } from './helpers.js';
 
 beforeEach(resetDb);
@@ -229,6 +229,9 @@ describe('return visibility', () => {
     expect((await api().get('/api/v1/returns').set(admin.auth)).body.meta.total).toBe(1);
     expect((await api().get('/api/v1/returns?status=APPROVED').set(admin.auth)).body.meta.total).toBe(0);
     expect((await api().get('/api/v1/returns?status=LOST').set(admin.auth)).status).toBe(400);
+    // G-7: return lists page like every other list.
+    expect((await api().get('/api/v1/returns?pageSize=1&page=1').set(admin.auth)).body.meta).toEqual({ page: 1, pageSize: 1, total: 1 });
+    expect((await api().get('/api/v1/returns?pageSize=0').set(admin.auth)).status).toBe(400);
     expect((await api().get('/api/v1/returns').set(op.auth)).status).toBe(403);
 
     expect((await api().get(`/api/v1/returns/${r.id}`).set(c.auth)).status).toBe(200);
@@ -267,6 +270,23 @@ describe('return races', () => {
     expect([ra.status, rc.status].sort()).toEqual([200, 409]);
     const final = await prisma.return.findUniqueOrThrow({ where: { id: r.id } });
     expect(final.status).toBe(ra.status === 200 ? 'APPROVED' : 'CANCELLED');
+  });
+
+  it('G-6: receiving a restocked return while customers buy the same product: no deadlock, stock consistent', async () => {
+    const { c, admin, a, order, itemA } = await setup(); // stock of A is 7 after the sale
+    const r = (await requestReturn(c.auth, order.id, [{ orderItemId: itemA, quantity: 2 }])).body;
+    await approve(admin.auth, r.id);
+    const buyers = await Promise.all(Array.from({ length: 4 }, () => makeUser('CUSTOMER')));
+    for (const b of buyers) await addToCart(b.auth, a.id, 2);
+
+    const results = await Promise.all([
+      receive(admin.auth, r.id, [{ orderItemId: itemA, restock: true }]),
+      ...buyers.map((b) => api().post('/api/v1/orders').set(b.auth).set(key()).send({})),
+    ]);
+    expect(results[0]!.status).toBe(200);
+    for (const res of results.slice(1)) expect([201, 409]).toContain(res.status);
+    const sold = results.slice(1).filter((res) => res.status === 201).length;
+    expect(await expectLedgerReconciles(a.id, 10)).toBe(7 + 2 - 2 * sold);
   });
 
   it('receive racing a manual refund: total refunded never exceeds paid', async () => {

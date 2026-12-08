@@ -9,6 +9,7 @@ import { prisma, resetDb } from '../helpers.js';
 const ADMIN = { email: 'admin@e2e.test', password: 'admin-password-123' };
 let server: ChildProcess;
 let base = '';
+let seedEnv: NodeJS.ProcessEnv = {};
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -54,6 +55,7 @@ beforeAll(async () => {
     ADMIN_PASSWORD: ADMIN.password,
     ORDER_EXPIRY_SWEEP_SEC: '1', // so the expiry journey can watch the real background job
   };
+  seedEnv = env;
   // The real seed script: first admin and three sample products.
   execFileSync('npx', ['tsx', 'prisma/seed.ts'], { env, stdio: 'pipe' });
 
@@ -212,6 +214,13 @@ describe('end-to-end journeys against the running server', () => {
     const res = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"email":' });
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('G-7: running the seed script again creates no duplicates', async () => {
+    const before = { users: await prisma.user.count(), products: await prisma.product.count(), ledger: await prisma.inventoryAdjustment.count() };
+    execFileSync('npx', ['tsx', 'prisma/seed.ts'], { env: seedEnv, stdio: 'pipe' });
+    expect({ users: await prisma.user.count(), products: await prisma.product.count(), ledger: await prisma.inventoryAdjustment.count() }).toEqual(before);
+    expect(await prisma.user.count({ where: { email: ADMIN.email, role: 'ADMIN' } })).toBe(1);
   });
 
   it('the server shuts down cleanly on SIGTERM', async () => {

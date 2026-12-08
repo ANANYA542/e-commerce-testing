@@ -594,6 +594,21 @@ The journeys:
 
 ---
 
+### D-56: Gap tests G-1 to G-7
+
+- **G-1:** idempotency tested on all six endpoints, with one table-driven file.
+- **G-2:** DB CHECK and UNIQUE constraints tested with direct SQL.
+- **G-3:** concurrent sweepers.
+- **G-4:** a full 43 × 4 permission matrix, judged by error code (UNAUTHENTICATED, FORBIDDEN or allowed), which must list every operation in openapi.yaml.
+- **G-5:** every integration-test response is validated against `docs/openapi.yaml` (ajv) in an `afterEach`. This exposed 8 undocumented 400/401/403 responses, which were added to the spec (the spec was fixed, not the code).
+- **G-6:** receiving a return racing checkout.
+- **G-7:** small spec checks folded into existing files.
+- New dev dependencies: `ajv`, `ajv-formats`, `yaml`.
+- Result: 243 tests, 99.1% line coverage.
+- G-8 stays deferred. G-9 (Stryker) is still open.
+
+---
+
 ## Open questions
 
 Testing:

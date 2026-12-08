@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import express from 'express';
 import request from 'supertest';
 import type { Role } from '@prisma/client';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { signAccessToken } from '../src/lib/auth.js';
+import { recordResponses } from './contract.js';
 
-export const app = createApp();
+// Every response is recorded and checked against docs/openapi.yaml after each test (G-5).
+export const app = express().use(recordResponses).use(createApp());
 export const api = () => request(app);
 export { prisma };
 
