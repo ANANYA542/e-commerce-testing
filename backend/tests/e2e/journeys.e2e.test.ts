@@ -61,7 +61,8 @@ beforeAll(async () => {
 
   const port = await freePort();
   base = `http://127.0.0.1:${port}/api/v1`;
-  server = spawn('npx', ['tsx', 'src/server.ts'], { env: { ...env, PORT: String(port) }, stdio: 'pipe' });
+  // Run node directly (no npx/tsx wrapper process) so SIGTERM reaches the server itself.
+  server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { env: { ...env, PORT: String(port) }, stdio: 'pipe' });
   const deadline = Date.now() + 30_000;
   for (;;) {
     try {
@@ -228,7 +229,7 @@ describe('end-to-end journeys against the running server', () => {
     // server.ts closes the HTTP server, stops the sweeper and disconnects Prisma, then exits.
     server.kill('SIGTERM');
     const code = await Promise.race([exited, new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 10_000))]);
-    expect(code).not.toBe('timeout');
+    expect(code).toBe(0);
     await expect(fetch(`${base}/health`)).rejects.toThrow();
   });
 });
