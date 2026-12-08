@@ -7,6 +7,8 @@ Backend for an online store and its order console. Customers register, browse, b
 - [docs/openapi.yaml](docs/openapi.yaml): the contract (routes, schemas, responses, security).
 - [docs/backend-spec.md](docs/backend-spec.md): conventions, business rules, idempotency, order lifecycle, payments, refunds, returns and reviews.
 - [decision.md](decision.md): every decision and its rationale.
+- [test.md](test.md): every test, what a pass and a failure mean, speed budgets, and the tests still missing.
+- [docs/test-report.md](docs/test-report.md): plain-English explanation of each test.
 
 ## Run it locally
 
