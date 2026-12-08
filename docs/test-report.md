@@ -2,15 +2,16 @@
 
 This report explains, in plain English, what every test in `backend/tests/` does and why it matters. The [decision log](../decision.md) (D-39 to D-53) records how the tests were planned.
 
-**Total: 247 tests, all passing.** 135 integration tests and 112 unit tests.
-**Coverage:** the tests run 99.3% of the code's lines and 98.2% of its decision points (the "if this, else that" branches).
+**Total: 160 tests, all passing.** 135 integration tests, 8 end-to-end tests and 17 unit tests.
+**Coverage:** the tests run 99.3% of the code's lines and 97.8% of its decision points (the "if this, else that" branches).
 
 ## Words used in this report
 
 | Word | Meaning |
 |---|---|
 | **Integration test** | Starts the real app, sends it real web requests, and checks the answers and what was saved in a real database. |
-| **Unit test** | Checks one small piece of code on its own, with no database and no web requests. |
+| **End-to-end (E2E) test** | Starts the whole server as a separate program, exactly as it runs in real life, and uses it over the network like a real app or website would. It follows a full user journey from start to finish. |
+| **Unit test** | Checks one small piece of code on its own, with no database and no web requests. Used here only for situations a real request can't create. |
 | **Race** | Many requests arrive at the same moment, like two people clicking "buy" on the last item. A race test fires them together and checks that nothing breaks. |
 | **Ledger** | The stock history. Every time stock goes up or down, a row is written saying by how much and why. |
 | **Idempotency key** | A unique ID the app sends with a request. If the same request is sent twice (for example after a network glitch), the key makes sure it only happens once. |
@@ -225,69 +226,62 @@ This report explains, in plain English, what every test in `backend/tests/` does
 
 ---
 
+## End-to-end tests
+
+### 9. Full journeys against the running server (`e2e/journeys.e2e.test.ts`, 8 tests)
+
+Before these tests run, the real seed script creates the first admin and three sample products (mug, T-shirt, notebook). Then the real server starts on its own, with its background cleaner running every second.
+
+| Test | What it does | Why it matters |
+|---|---|---|
+| Customer buys and reviews | A guest sees the 3 sample products. Ann signs up, puts 2 mugs in her cart, checks out (a retry with the same key gives back the same order), has her card declined, pays successfully, the admin ships it, and Ann leaves a 5-star review that everyone can see. | The main shopping journey works from start to finish on the real server. |
+| Unpaid order expires by itself | Bob orders 3 notebooks and doesn't pay. The deadline is moved into the past, and the test **waits for the server's own background cleaner**, without touching the order through the website. Stock returns to 100 and paying is refused. | Proves the real background job runs inside the real server. |
+| Phone order | The admin creates an operator account. The operator logs in, finds the customer Cara by email, and places an order for her. Cara sees it in her orders and pays, and the operator sees it as paid. | Staff and customer accounts work together. |
+| Return and refund | Dan buys 2 T-shirts, pays, and receives them. He returns 1 as damaged, the admin approves and receives it (not restocked), and £20 is refunded automatically. The order shows "partly refunded". | The whole returns journey works on the real server. |
+| Cancel a paid order | Eve pays for a mug, then cancels. She gets all the money back and the mug goes back in stock. | Cancel and refund work together. |
+| Running the shop | The admin adds a cap, edits its price, and is blocked by an out-of-date edit. They restock with a retry that only counts once, see the stock history, and ban a customer, whose token and login both stop working at once. | The everyday admin tasks work end to end. |
+| Errors look right to a real client | An unknown address and a broken request both give the standard error format with a request ID. | Apps get consistent errors over the network. |
+| Clean shutdown | Sends the server the "please stop" signal. It stops the cleaner, closes connections and exits, and stops answering. | Deployments and restarts don't cut requests off badly or leave things hanging. |
+
+---
+
 ## Unit tests
 
-### 9. Small building blocks (`unit/pure-helpers.unit.test.ts`, 81 tests)
+Most rules are tested through real requests (sections 1–9). Unit tests are kept **only** for situations a real request can't create, like a database failing at exactly the wrong moment or the server starting with broken settings. (Earlier there were 112 unit tests. 95 were removed because integration tests already checked the same things. See D-55 in the decision log.)
 
-| Test(s) | What it checks | Why it matters |
-|---|---|---|
-| Token round trip (1) | A token made for user 42 the admin reads back as user 42 the admin. | Login tokens carry the right person. |
-| 11 bad tokens (11) | Plain text, user 0, negative or decimal user, missing user or role, made-up role, wrong signing method, expired, tampered, empty: all rejected. | Each forgery trick is blocked. |
-| Error codes (27) | Each of the 27 error types gives the right web status (for example "not found" gives 404). | Apps can rely on the codes. |
-| Error helpers (1) | Short-cut errors carry the right code, message and details. | Consistent error messages. |
-| Stock error wording (1) | Says "1 product" or "2 products" correctly, and copies the details safely. | Readable, correct messages. |
-| "Already exists" detection (9) | Correctly spots a database "duplicate" error in 9 different shapes. | Duplicates give friendly errors, not crashes. |
-| Input checking (4) | An empty body counts as `{}`. Errors name the exact field (like `items.1.q`). "true"/"false" only. Page maths (page 3 of 10 skips 20). | Input rules are exact. |
-| Money status (5) | Paid 0 is "unpaid", none refunded is "paid", some refunded is "partly refunded", all refunded is "refunded". | The money label is always right. |
-| Deadline check (1) | Exactly at the deadline counts as late. 1 ms before doesn't. Only "waiting for payment" orders can be late. | The deadline line is drawn exactly. |
-| Who sees which order (1) | Admin sees all. Customer sees own. Operator sees placed. | Order privacy at its core. |
-| Return and refund sums (1) | Returned amounts add up. Refundable = paid − refunded. | Basic money maths. |
-| Version tag reading (11) | 10 ways of writing a version tag are read correctly, and invalid ones are flagged (10 tests). The tag format is correct (1 test). | Edit clashes are detected reliably. |
-| Hidden fields (3) | Users never expose password hashes. Products never expose internal rating sums. Refunds never expose payment internals. | No private data leaks. |
-| Pretend payment provider (1) | Succeeds by default, declines on request, refunds always succeed, references look right. | The test payment system behaves predictably. |
-| Staff check (4) | Admin and operator are staff. Customer and nobody aren't. | Staff-only areas are guarded. |
-
-### 10. Retry protection internals (`unit/idempotency.unit.test.ts`, 11 tests)
+### 10. Rare timing problems in retry protection (`unit/idempotency.unit.test.ts`, 6 tests)
 
 These use a pretend database to create rare situations on purpose.
 
 | Test | What it checks | Why it matters |
 |---|---|---|
-| First use | Saves a "running" record for this user and action, runs the work, stores the answer. | The normal path is right. |
-| Missing or bad key | Refused before touching the database. | Cheap early rejection. |
 | Database outage | An unexpected database error is passed on, not hidden. | Real problems surface. |
-| Record vanishes mid-way | If the record disappears between steps, it tries again and succeeds. | Rare timing gap handled. |
+| Record vanishes mid-way | If the record disappears between two steps, it tries again and succeeds. | A rare timing gap is handled. |
 | Gives up after 3 tries | After 3 failed attempts it says "please wait" instead of looping forever. | No endless loops. |
 | Two servers grab a stuck request | The one that loses is told "please wait". | Only one server finishes the job. |
-| Replay with no saved status | Old records with no status replay as a normal success. | Handles older data. |
+| Replay with no saved status | Old records with no saved status replay as a normal success. | Handles older data. |
 | Nothing to send back | Saves "nothing" correctly. | No crash on empty answers. |
-| Work fails | The "running" record is removed and the error is passed on. | Failed work doesn't block retries. |
-| Request fingerprint | The order of fields doesn't matter, an empty body equals `{}`, but list order and the type of a value (`1` vs `"1"`) do matter. | Same request is recognised; different requests aren't confused. |
-| Cleanup date | Deletes records older than exactly 30 days. | Correct cutoff. |
 
-### 11. Login guards, error handling and settings (`unit/middleware-config.unit.test.ts`, 15 tests)
+### 11. Wiring mistakes, crashes and settings (`unit/edge-cases.unit.test.ts`, 8 tests)
 
-| Test(s) | What it checks | Why it matters |
+| Test | What it checks | Why it matters |
 |---|---|---|
-| Role guard with no user (1) | Refuses if no user was attached. | Safe even if a route is wired up wrongly. |
-| Role guard (1) | Lets the right roles in and keeps others out. | Core permission check. |
-| Current user (1) | Errors cleanly if nobody is logged in. | No crashes from missing users. |
-| Error format (1) | Errors have code, message and request ID. Details appear only when there are some. | Consistent errors. |
-| Bad request bodies (4) | 4 kinds of unreadable or oversized body each give a clear "validation error". | Friendly messages, not crashes. |
-| Unexpected crashes (4) | Unknown errors give a plain "something went wrong", are logged, and **never show the internal message** (for example a leaked password). | No secrets leak in errors. |
-| Unknown address (1) | Gives "route not found". | Consistent 404. |
-| Broken settings (1) | With a bad setting (secret too short), the server refuses to start and says which setting is wrong. | Misconfiguration is caught at startup, not in production. |
-| Default settings (1) | Missing settings get safe defaults (15-minute deadline, 30-day returns). Numbers are read correctly. | Sensible defaults. |
+| Role guard with no user | Refuses if a route forgot to check login first. | Safe even if a route is wired up wrongly. |
+| Current user missing | Errors cleanly if nobody is logged in. | No crashes from a missing user. |
+| Odd request encodings | Unsupported text encodings give a clear "validation error". | Friendly messages, not crashes. |
+| Unexpected crashes | 4 kinds of unknown error give a plain "something went wrong", are logged, and **never show the internal message** (for example a leaked password). | No secrets leak in errors. |
+| Text-only token | A correctly signed token that holds plain text instead of user details is refused. | Closes a rare forgery gap. |
+| "Already exists" detection | Correctly reads 5 unusual shapes of database "duplicate" error. | Duplicates give friendly errors, not crashes. |
+| Broken settings | With a bad setting (secret too short), the server refuses to start and says which setting is wrong. | Misconfiguration is caught at startup. |
+| Default settings | Missing settings get safe defaults (15-minute deadline, 30-day returns). | Sensible defaults. |
 
-### 12. Background cleaner timing (`unit/sweeper.unit.test.ts`, 5 tests)
+### 12. Background cleaner timing (`unit/sweeper.unit.test.ts`, 3 tests)
 
 | Test | What it checks | Why it matters |
 |---|---|---|
 | Timing and stop | Runs at start, then every 60 seconds (not 59.999). Stopping it stops it. | Runs on schedule. |
 | No overlap | If a run is slow, the next runs are skipped until it finishes. | Two cleaners never fight. |
 | Survives errors | A failed run is logged and the next one still happens. | One bad run doesn't stop cleaning forever. |
-| Quiet logging | Logs only when it actually cleaned something. | Clean logs. |
-| Doesn't block shutdown | The timer doesn't keep the server running when it should stop. | Clean shutdowns. |
 
 ---
 
@@ -297,7 +291,7 @@ These use a pretend database to create rare situations on purpose.
 |---|---|---|
 | B-1 | Clicking "add to cart" several times quickly could crash (error 500) and lose items. | **Fixed** (D-52). A test now guards against it coming back. |
 | Flaky test | The "still payable 1 ms before the deadline" test sometimes failed. The test, not the app, was wrong: it read the clock twice, and the millisecond in between pushed the fake time onto the deadline. | **Fixed** in the test. It now sets an exact time. |
-| Dead code | An unused function (`assertOrderVisible`) was found by the coverage report. | **Removed.** |
+| Dead code | Two unused functions (`assertOrderVisible`, `isStaff`) were found. | **Removed.** |
 | Open rule | Two admins could disable each other at the same moment and lock everyone out. | Not a bug in the code. A business rule still to be decided (see open questions in the decision log). |
 
 ## Not tested yet, on purpose

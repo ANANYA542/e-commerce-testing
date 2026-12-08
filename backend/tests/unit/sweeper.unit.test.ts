@@ -57,23 +57,4 @@ describe('startSweeper', () => {
     expect(jobs.purge).toHaveBeenCalledTimes(1);
     stop();
   });
-
-  it('logs purges only when something was purged', async () => {
-    jobs.purge.mockResolvedValueOnce(0).mockResolvedValueOnce(3);
-    const stop = startSweeper();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(jobs.info).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(jobs.info).toHaveBeenCalledWith({ purged: 3 }, 'Purged old idempotency records');
-    stop();
-  });
-
-  it('does not keep the process alive', () => {
-    const unref = vi.fn();
-    const spy = vi.spyOn(globalThis, 'setInterval').mockReturnValue({ unref } as unknown as NodeJS.Timeout);
-    const stop = startSweeper();
-    expect(unref).toHaveBeenCalled();
-    stop();
-    spy.mockRestore();
-  });
 });

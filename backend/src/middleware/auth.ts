@@ -46,5 +46,3 @@ export function currentUser(req: Request): AuthUser {
   if (!req.user) throw unauthenticated();
   return req.user;
 }
-
-export const isStaff = (u: AuthUser | undefined) => u?.role === 'OPERATOR' || u?.role === 'ADMIN';

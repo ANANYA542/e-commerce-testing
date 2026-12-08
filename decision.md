@@ -57,6 +57,8 @@ Each entry records what we decided, why, and what we gave up. Add new entries at
 | D-51 | Unit tests (112): pure helpers, idempotency engine, middleware, config, sweeper; phase 3 gate | Accepted |
 | D-52 | B-1 is fixed with a single atomic upsert, not a cart lock | Accepted |
 | D-53 | CI runs the full suite with the coverage gate on every PR and push to `main` | Accepted |
+| D-54 | End-to-end tests: 8 journeys against the real server process | Accepted |
+| D-55 | Unit tests cut from 112 to 17; keep only what HTTP can't reach (supersedes D-51's list) | Accepted |
 
 ## Decisions
 
@@ -559,6 +561,36 @@ The last step runs every integration and unit test (247 tests) and enforces the 
 **Triggers:** every pull request, and pushes to `main`. The local branch was renamed from `master` to `main` so that pushes trigger CI.
 **To make it a merge gate:** mark the `Backend (typecheck, build, test)` job as a required status check in the branch protection settings for `main`. That's a GitHub setting, not part of the repo.
 **Result when D-53 was written:** 247 of 247 tests passed. Coverage was 99.3% lines, 99.1% statements, 98.6% functions and 98.2% branches.
+
+### D-54: End-to-end tests
+
+**Decision:** `backend/tests/e2e/journeys.e2e.test.ts` has 8 tests. Before they run, it truncates `shop_test`, runs the **real seed script** (`prisma/seed.ts`), and starts the **real server** (`src/server.ts`) as a child process on a free port. It then talks to the server with `fetch`, the way a real client would. `ORDER_EXPIRY_SWEEP_SEC=1`, so one journey can watch the server's own background sweeper expire an order.
+
+The journeys:
+
+1. A customer browses, buys (with a checkout retry), pays after a decline, receives the order and reviews it.
+2. An unpaid order is expired by the background job.
+3. An admin hires an operator, who takes a phone order.
+4. A damaged-item return and its refund.
+5. Cancelling a paid order.
+6. Admin shop operations (create, edit conflict, restock retry, banning a customer).
+7. The error envelope over the network.
+8. Clean shutdown on SIGTERM.
+
+**Why:** Integration tests run the app in the same process. Only E2E tests check what they can't: the process starting up, the seed script, the sweeper actually being scheduled, network behaviour, and shutdown.
+**How it runs:** It's in the normal `npm test` run, so CI runs it too. Its code coverage isn't counted, because it runs in a separate process.
+
+### D-55: Fewer unit tests
+
+**Decision:** Unit tests went from 112 to 17. 95 were removed because an integration or E2E test already checks the same behaviour through real requests. For example: error codes, token checks, payment-status labels, visibility rules, `If-Match` parsing, the absence of private fields, the mock provider, and pagination. The `pure-helpers` file was deleted, and `middleware-config` was renamed `edge-cases`. A unit test is kept **only** when a real request can't create the situation:
+
+- `idempotency.unit.test.ts` (6): a DB outage, a record vanishing between the insert and the read, retries running out, losing a stale-lock takeover, a replay with no stored status, and a handler returning no body.
+- `edge-cases.unit.test.ts` (8): `requireRole` and `currentUser` with no user attached, encoding and charset parser errors, unknown errors never leaking their message, string-payload tokens, unusual duplicate-key error shapes, invalid env at startup, and env defaults.
+- `sweeper.unit.test.ts` (3): the schedule and stop, no overlapping runs, and recovering from a failed run.
+
+**Result:** 160 tests (135 integration, 8 E2E, 17 unit), all passing in 3 runs in a row. Coverage is 99.3% lines, 99.1% statements, 98.6% functions and 97.8% branches. The cut cost under half a point of branch coverage, and every D-51 threshold still passes.
+**Also:** `isStaff` in `middleware/auth.ts` was never used, so it was removed.
+**Rule from now on:** test behaviour through HTTP first. Add a unit test only for a branch HTTP can't reach, and say why in the test.
 
 ---
 

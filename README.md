@@ -43,7 +43,8 @@ Unpaid orders expire after 15 minutes. A background sweeper in the server return
 | `npm run dev` | Start with reload |
 | `npm run build` / `npm start` | Compile to `dist/` and run |
 | `npm run typecheck` | TypeScript check |
-| `npm test` | Integration tests against `shop_test` |
+| `npm test` | Integration, end-to-end and unit tests against `shop_test` |
+| `npm run test:coverage` | Same, plus the coverage gate CI enforces |
 | `npm run db:migrate` | Create a new migration (dev) |
 | `npm run db:deploy` | Apply migrations |
 | `npm run db:seed` | Seed admin and sample products |
@@ -66,5 +67,5 @@ Unpaid orders expire after 15 minutes. A background sweeper in the server return
     │   ├── middleware/        # auth, requestId, rate limit, error handler
     │   └── modules/           # auth, users, products, inventory, cart, orders,
     │                          # payments, refunds, returns, reviews
-    └── tests/                 # integration tests (real Postgres)
+    └── tests/                 # integration (real Postgres), e2e/ (real server), unit/
 ```
