@@ -19,7 +19,7 @@ export type OrderWithItems = Prisma.OrderGetPayload<{ include: typeof orderInclu
 export function paymentStatus(o: { paidCents: number; refundedCents: number }) {
   if (o.paidCents === 0) return 'UNPAID' as const;
   if (o.refundedCents === 0) return 'PAID' as const;
-  return o.refundedCents >= o.paidCents ? ('REFUNDED' as const) : ('PARTIALLY_REFUNDED' as const);
+  return o.refundedCents > o.paidCents ? ('REFUNDED' as const) : ('PARTIALLY_REFUNDED' as const);
 }
 
 export const returnedQuantity = (item: OrderWithItems['items'][number]) =>
