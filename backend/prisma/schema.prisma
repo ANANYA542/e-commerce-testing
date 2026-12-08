@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  OPERATOR
+  ADMIN
+}
+
+enum InventoryReason {
+  INITIAL
+  RESTOCK
+  CORRECTION
+  DAMAGE
+  ORDER
+  ORDER_RELEASE
+  RETURN
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+}
+
+enum RefundSource {
+  MANUAL
+  RETURN
+  CANCELLATION
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+  REFUNDED
+}
+
+enum ReturnReason {
+  DAMAGED
+  WRONG_ITEM
+  NOT_AS_DESCRIBED
+  NO_LONGER_NEEDED
+  OTHER
+}
+
+enum ReviewStatus {
+  PUBLISHED
+  HIDDEN
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  cart            Cart?
+  ordersPlaced    Order[]               @relation("OrderPlacedBy")
+  ordersOwned     Order[]               @relation("OrderCustomer")
+  adjustments     InventoryAdjustment[]
+  payments        Payment[]
+  refunds         Refund[]
+  returns         Return[]
+  reviews         Review[]
+  idempotencyRecs IdempotencyRecord[]
+}
+
+model Product {
+  id            Int      @id @default(autoincrement())
+  sku           String   @unique
+  name          String
+  description   String?
+  priceCents    Int
+  stockQuantity Int      @default(0)
+  isActive      Boolean  @default(true)
+  ratingSum     Int      @default(0)
+  ratingCount   Int      @default(0)
+  ratingAverage Float?
+  version       Int      @default(1)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  adjustments InventoryAdjustment[]
+  cartItems   CartItem[]
+  orderItems  OrderItem[]
+  reviews     Review[]
+
+  @@index([isActive])
+}
+
+model InventoryAdjustment {
+  id          Int             @id @default(autoincrement())
+  productId   Int
+  delta       Int
+  reason      InventoryReason
+  note        String?
+  orderId     Int?
+  returnId    Int?
+  stockAfter  Int
+  createdById Int?
+  createdAt   DateTime        @default(now())
+
+  product   Product @relation(fields: [productId], references: [id])
+  order     Order?  @relation(fields: [orderId], references: [id])
+  return    Return? @relation(fields: [returnId], references: [id])
+  createdBy User?   @relation(fields: [createdById], references: [id])
+
+  @@index([productId, createdAt])
+}
+
+model Cart {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  updatedAt DateTime @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id])
+  items CartItem[]
+}
+
+model CartItem {
+  id        Int @id @default(autoincrement())
+  cartId    Int
+  productId Int
+  quantity  Int
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([cartId, productId])
+}
+
+model Order {
+  id            Int         @id @default(autoincrement())
+  status        OrderStatus @default(PENDING_PAYMENT)
+  customerId    Int
+  placedById    Int
+  totalItems    Int
+  totalCents    Int
+  paidCents     Int         @default(0)
+  refundedCents Int         @default(0)
+  expiresAt     DateTime?
+  placedAt      DateTime    @default(now())
+  paidAt        DateTime?
+  fulfilledAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+
+  customer    User                  @relation("OrderCustomer", fields: [customerId], references: [id])
+  placedBy    User                  @relation("OrderPlacedBy", fields: [placedById], references: [id])
+  items       OrderItem[]
+  adjustments InventoryAdjustment[]
+  payments    Payment[]
+  refunds     Refund[]
+  returns     Return[]
+
+  @@index([customerId, placedAt])
+  @@index([placedById, placedAt])
+  @@index([status, expiresAt])
+}
+
+model OrderItem {
+  id             Int    @id @default(autoincrement())
+  orderId        Int
+  productId      Int
+  sku            String
+  name           String
+  unitPriceCents Int
+  quantity       Int
+  lineTotalCents Int
+
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product     Product      @relation(fields: [productId], references: [id])
+  returnItems ReturnItem[]
+}
+
+model Payment {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  provider    String
+  providerRef String?
+  method      String
+  amountCents Int
+  status      PaymentStatus
+  failureCode String?
+  createdById Int
+  createdAt   DateTime      @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id])
+  createdBy User     @relation(fields: [createdById], references: [id])
+  refunds   Refund[]
+
+  @@index([orderId])
+}
+
+model Refund {
+  id          Int          @id @default(autoincrement())
+  orderId     Int
+  returnId    Int?         @unique
+  paymentId   Int? // null for orders paid before payments existed (Release 1 data)
+  amountCents Int
+  reason      String
+  source      RefundSource
+  status      String       @default("SUCCEEDED")
+  providerRef String?
+  createdById Int?
+  createdAt   DateTime     @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id])
+  return    Return?  @relation(fields: [returnId], references: [id])
+  payment   Payment? @relation(fields: [paymentId], references: [id])
+  createdBy User?    @relation(fields: [createdById], references: [id])
+
+  @@index([orderId])
+}
+
+model Return {
+  id           Int          @id @default(autoincrement())
+  orderId      Int
+  customerId   Int
+  status       ReturnStatus @default(REQUESTED)
+  reason       ReturnReason
+  comment      String?
+  decisionNote String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  order       Order                 @relation(fields: [orderId], references: [id])
+  customer    User                  @relation(fields: [customerId], references: [id])
+  items       ReturnItem[]
+  refund      Refund?
+  adjustments InventoryAdjustment[]
+
+  @@index([orderId])
+  @@index([customerId, createdAt])
+}
+
+model ReturnItem {
+  id          Int      @id @default(autoincrement())
+  returnId    Int
+  orderItemId Int
+  quantity    Int
+  restocked   Boolean?
+
+  return    Return    @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id])
+
+  @@unique([returnId, orderItemId])
+}
+
+model Review {
+  id         Int          @id @default(autoincrement())
+  productId  Int
+  customerId Int
+  rating     Int
+  title      String?
+  body       String?
+  status     ReviewStatus @default(PUBLISHED)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  product  Product @relation(fields: [productId], references: [id])
+  customer User    @relation(fields: [customerId], references: [id])
+
+  @@unique([productId, customerId])
+  @@index([status, createdAt])
+}
+
+model IdempotencyRecord {
+  id             Int               @id @default(autoincrement())
+  userId         Int
+  scope          String
+  key            String
+  requestHash    String
+  status         IdempotencyStatus @default(IN_PROGRESS)
+  responseStatus Int?
+  responseBody   Json?
+  lockedUntil    DateTime
+  createdAt      DateTime          @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, scope, key])
+  @@index([createdAt])
+}

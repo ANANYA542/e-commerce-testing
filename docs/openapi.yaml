@@ -1,0 +1,2289 @@
+openapi: 3.1.0
+info:
+  title: E-commerce API
+  version: 2.0.0
+  description: |
+    E-commerce backend with an order console. Customers register, browse,
+    buy and pay. Staff (operators) place orders on behalf of customers.
+    Admins run the catalog, stock, refunds, returns and review moderation.
+
+    Prose rules: docs/backend-spec.md. Rationale: decision.md.
+
+    Cross-cutting rules (details in backend-spec.md):
+    - Money is integer cents, USD.
+    - Endpoints that move money or stock require an Idempotency-Key (D-23).
+    - Placing an order reserves stock until payment or expiry (D-25).
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+    description: Service health
+  - name: Auth
+    description: Registration, login and own account
+  - name: Users
+    description: Staff and customer management
+  - name: Products
+    description: Public catalog and admin product management
+  - name: Inventory
+    description: Stock adjustments and history (admin)
+  - name: Cart
+    description: The caller's cart
+  - name: Orders
+    description: Checkout, order lifecycle and fulfilment
+  - name: Payments
+    description: Payment attempts (mock provider)
+  - name: Refunds
+    description: Money returned to customers
+  - name: Returns
+    description: Return requests (RMA)
+  - name: Reviews
+    description: Product reviews and moderation
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  # ---------------------------------------------------------------- Auth
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Customer self-registration. Always creates role CUSTOMER.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account created and logged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Email already in use (EMAIL_TAKEN)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Exchange email and password for an access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Wrong email or password, or disabled account (INVALID_CREDENTIALS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: Current user
+      responses:
+        '200':
+          description: The authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    patch:
+      tags: [Auth]
+      operationId: updateMe
+      summary: Update own name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeRequest'
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /auth/me/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change own password. Existing tokens stay valid until they expire (D-29).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Not logged in, or currentPassword is wrong (INVALID_CREDENTIALS)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ---------------------------------------------------------------- Users
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List and search users. Admin sees all roles; operator sees only customers.
+      parameters:
+        - name: role
+          in: query
+          schema:
+            $ref: '#/components/schemas/Role'
+        - name: q
+          in: query
+          description: Case-insensitive match on email or name
+          schema:
+            type: string
+            maxLength: 100
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a user of any role (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Email already in use (EMAIL_TAKEN)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: Get one user. Operators may only fetch customers.
+      responses:
+        '200':
+          description: The user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      summary: Change name, role or disable an account (admin). Admins cannot change their own role or disable themselves.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Change would modify your own role or status (SELF_MODIFICATION)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ---------------------------------------------------------------- Products
+  /products:
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: Public catalog. Guests and customers see active products only.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive match on name or SKU
+          schema:
+            type: string
+            maxLength: 100
+        - name: inStock
+          in: query
+          schema:
+            type: boolean
+        - name: minRating
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, price_asc, price_desc, rating]
+            default: newest
+        - name: includeInactive
+          in: query
+          description: Admin only; ignored for everyone else
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Products]
+      operationId: createProduct
+      summary: Create a product (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+      responses:
+        '201':
+          description: Product created
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: SKU already exists (SKU_TAKEN)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Products]
+      operationId: getProduct
+      summary: Get one product (inactive products are 404 except for admins)
+      security:
+        - {}
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The product
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Products]
+      operationId: updateProduct
+      summary: Update a product (admin). Stock changes only via inventory adjustments.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductRequest'
+      responses:
+        '200':
+          description: Updated product
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+
+  /products/{productId}/inventory-adjustments:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Inventory]
+      operationId: listInventoryAdjustments
+      summary: Stock movement history (admin), newest first
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of adjustments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryAdjustmentPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Inventory]
+      operationId: adjustInventory
+      summary: Add or remove stock manually (admin)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryAdjustmentRequest'
+      responses:
+        '201':
+          description: Adjustment recorded; returns the product with new stock
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Would make stock negative (NEGATIVE_STOCK), or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyKeyReused'
+
+  /products/{productId}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [Reviews]
+      operationId: listProductReviews
+      summary: Published reviews for a product
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [newest, rating_desc, rating_asc]
+            default: newest
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of reviews
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Reviews]
+      operationId: createReview
+      summary: Review a product you bought (customer, verified buyers only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewRequest'
+      responses:
+        '201':
+          description: Review published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: Not a customer (FORBIDDEN), or no fulfilled order containing this product (NOT_VERIFIED_BUYER)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: You already reviewed this product (ALREADY_REVIEWED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ---------------------------------------------------------------- Cart
+  /cart:
+    get:
+      tags: [Cart]
+      operationId: getCart
+      summary: The caller's cart with live prices and stock
+      responses:
+        '200':
+          description: The cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    delete:
+      tags: [Cart]
+      operationId: clearCart
+      summary: Remove all items
+      responses:
+        '204':
+          description: Cart cleared
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      operationId: addCartItem
+      summary: Add a product; if present, quantities are summed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCartItemRequest'
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InsufficientStock'
+        '422':
+          description: Product is inactive (PRODUCT_INACTIVE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /cart/items/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    patch:
+      tags: [Cart]
+      operationId: updateCartItem
+      summary: Set a line's quantity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCartItemRequest'
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InsufficientStock'
+    delete:
+      tags: [Cart]
+      operationId: removeCartItem
+      summary: Remove a line
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------- Orders
+  /orders:
+    get:
+      tags: [Orders]
+      operationId: listOrders
+      summary: Customers see orders they own; operators see orders they placed; admins see all
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - name: customerId
+          in: query
+          description: Admin only
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of orders, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+    post:
+      tags: [Orders]
+      operationId: placeOrder
+      summary: Check out the caller's cart. Reserves stock; order awaits payment.
+      description: |
+        Creates an order in PENDING_PAYMENT with expiresAt = now + ORDER_PAYMENT_TIMEOUT_MIN
+        (default 15). Stock is subtracted (reserved) in the same transaction and returned if the
+        order is cancelled or expires. The cart is emptied.
+        Customers order for themselves and must not send customerId. Operators and admins must
+        send customerId (the customer the order is for).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceOrderRequest'
+      responses:
+        '201':
+          description: Order placed (PENDING_PAYMENT)
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          description: INSUFFICIENT_STOCK (details per line), PRICE_CHANGED (expectedTotalCents differs), or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: CART_EMPTY, PRODUCT_INACTIVE, CUSTOMER_NOT_FOUND, or IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /orders/{orderId}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      tags: [Orders]
+      operationId: getOrder
+      summary: Get one order (404 if not visible to the caller)
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{orderId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      tags: [Orders]
+      operationId: cancelOrder
+      summary: Cancel before fulfilment. Releases stock; a PAID order is fully refunded.
+      description: |
+        Allowed from PENDING_PAYMENT or PAID. Naturally idempotent: cancelling an already
+        CANCELLED order returns 200 with the order and does nothing.
+        Customers may cancel orders they own; operators orders they placed; admins any.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelOrderRequest'
+      responses:
+        '200':
+          description: The cancelled order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidOrderState'
+
+  /orders/{orderId}/fulfil:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      tags: [Orders]
+      operationId: fulfilOrder
+      summary: Mark a PAID order as fulfilled (shipped or handed over). Operator or admin.
+      description: Naturally idempotent. Fulfilling a FULFILLED order returns 200 unchanged.
+      responses:
+        '200':
+          description: The fulfilled order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidOrderState'
+
+  # ---------------------------------------------------------------- Payments
+  /orders/{orderId}/payments:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      tags: [Payments]
+      operationId: listPayments
+      summary: All payment attempts for an order, oldest first
+      responses:
+        '200':
+          description: Payment attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Payments]
+      operationId: payOrder
+      summary: Attempt payment for the full order total (mock provider)
+      description: |
+        Only for orders in PENDING_PAYMENT that have not expired. The attempt is always
+        recorded and returned with 201, success or decline. On SUCCEEDED the order becomes PAID
+        in the same transaction. On FAILED the order stays PENDING_PAYMENT and the client may
+        retry with a NEW Idempotency-Key until expiresAt.
+        mockOutcome is accepted only when PAYMENT_PROVIDER=mock (D-24).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayOrderRequest'
+      responses:
+        '201':
+          description: Payment attempt recorded (check status)
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: ORDER_EXPIRED, INVALID_ORDER_STATE (not PENDING_PAYMENT, e.g. already paid), or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyKeyReused'
+
+  # ---------------------------------------------------------------- Refunds
+  /orders/{orderId}/refunds:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      tags: [Refunds]
+      operationId: listRefunds
+      summary: Refunds issued for an order (visible to whoever can see the order)
+      responses:
+        '200':
+          description: Refunds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Refund'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Refunds]
+      operationId: createRefund
+      summary: Issue a manual (goodwill or partial) refund (admin). Does not touch stock.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '201':
+          description: Refund issued
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Order not paid (INVALID_ORDER_STATE) or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Amount exceeds paid minus already refunded (REFUND_EXCEEDS_PAID), or IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ---------------------------------------------------------------- Returns
+  /orders/{orderId}/returns:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      tags: [Returns]
+      operationId: requestReturn
+      summary: Request a return for items in a FULFILLED order (customer who owns it)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReturnRequest'
+      responses:
+        '201':
+          description: Return requested
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Order not FULFILLED (INVALID_ORDER_STATE) or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: RETURN_WINDOW_CLOSED, RETURN_QUANTITY_EXCEEDED (details per line), or IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /returns:
+    get:
+      tags: [Returns]
+      operationId: listReturns
+      summary: Customers see their own; admins see all
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReturnStatus'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of returns, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReturnPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /returns/{returnId}:
+    parameters:
+      - $ref: '#/components/parameters/ReturnId'
+    get:
+      tags: [Returns]
+      operationId: getReturn
+      summary: Get one return
+      responses:
+        '200':
+          description: The return
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /returns/{returnId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ReturnId'
+    post:
+      tags: [Returns]
+      operationId: cancelReturn
+      summary: Withdraw a REQUESTED return (owner). Idempotent on CANCELLED.
+      responses:
+        '200':
+          description: The cancelled return
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidReturnState'
+
+  /returns/{returnId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ReturnId'
+    post:
+      tags: [Returns]
+      operationId: approveReturn
+      summary: Approve a REQUESTED return (admin). Idempotent on APPROVED.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnDecisionRequest'
+      responses:
+        '200':
+          description: The approved return
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidReturnState'
+
+  /returns/{returnId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ReturnId'
+    post:
+      tags: [Returns]
+      operationId: rejectReturn
+      summary: Reject a REQUESTED return (admin). Note is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectReturnRequest'
+      responses:
+        '200':
+          description: The rejected return
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/InvalidReturnState'
+
+  /returns/{returnId}/receive:
+    parameters:
+      - $ref: '#/components/parameters/ReturnId'
+    post:
+      tags: [Returns]
+      operationId: receiveReturn
+      summary: Record goods received for an APPROVED return, restock per line, and refund automatically (admin)
+      description: |
+        In one transaction: for each line, restock if restock=true (ledger reason RETURN),
+        create a Refund for Σ unitPriceCents × quantity of the return, and move the return
+        to REFUNDED. Every line of the return must appear exactly once.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiveReturnRequest'
+      responses:
+        '200':
+          description: The refunded return (includes refundId)
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Return'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Return not APPROVED (INVALID_RETURN_STATE) or IDEMPOTENCY_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyKeyReused'
+
+  # ---------------------------------------------------------------- Reviews
+  /reviews:
+    get:
+      tags: [Reviews]
+      operationId: listReviews
+      summary: Moderation queue across all products (admin)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReviewStatus'
+        - name: productId
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Page of reviews, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /reviews/{reviewId}:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    patch:
+      tags: [Reviews]
+      operationId: updateReview
+      summary: Edit your own review. Editing a HIDDEN review keeps it hidden.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReviewRequest'
+      responses:
+        '200':
+          description: Updated review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Reviews]
+      operationId: deleteReview
+      summary: Delete your own review (or any, as admin). Allows reviewing again.
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /reviews/{reviewId}/moderation:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [Reviews]
+      operationId: moderateReview
+      summary: Hide or re-publish a review (admin). Idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModerateReviewRequest'
+      responses:
+        '200':
+          description: The review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `Authorization: Bearer <accessToken>` from /auth/login or /auth/register.
+        HS256, 1 hour. Claims: sub (user id), role, iat, exp. Disabled accounts are
+        rejected on every request, not only at login (D-29).
+
+  headers:
+    ETag:
+      description: Opaque version of the resource, e.g. W/"7". Send back in If-Match.
+      schema:
+        type: string
+    IdempotentReplayed:
+      description: Present and "true" when this response is a stored replay of an earlier request with the same key.
+      schema:
+        type: string
+        enum: ['true']
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Client-generated UUID, unique per logical operation. Same key and same body
+        returns the stored response. Same key with a different body returns 422
+        IDEMPOTENCY_KEY_REUSED. See backend-spec §4.
+      schema:
+        type: string
+        format: uuid
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: ETag from a previous read. If it no longer matches, 412 and nothing changes.
+      schema:
+        type: string
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    ReturnId:
+      name: returnId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    ReviewId:
+      name: reviewId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    ValidationError:
+      description: Request failed validation (VALIDATION_ERROR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: Missing, invalid or expired token, or disabled account (UNAUTHENTICATED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Role not allowed (FORBIDDEN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Does not exist or not visible to the caller (NOT_FOUND)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InsufficientStock:
+      description: Quantity exceeds stock (INSUFFICIENT_STOCK); details [{productId, requested, available}]
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidOrderState:
+      description: Transition not allowed from the order's current status (INVALID_ORDER_STATE); details [{status}]
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidReturnState:
+      description: Transition not allowed from the return's current status (INVALID_RETURN_STATE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyKeyReused:
+      description: Same Idempotency-Key used with a different request (IDEMPOTENCY_KEY_REUSED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PreconditionFailed:
+      description: If-Match did not match the current version (PRECONDITION_FAILED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Too many requests (RATE_LIMITED); Retry-After header set
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    # ---------- users
+    Role:
+      type: string
+      enum: [CUSTOMER, OPERATOR, ADMIN]
+
+    User:
+      type: object
+      required: [id, email, name, role, isActive, createdAt]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/Role'
+        isActive:
+          type: boolean
+          description: false = disabled; cannot log in or call the API
+        createdAt:
+          type: string
+          format: date-time
+
+    Password:
+      type: string
+      minLength: 8
+      maxLength: 128
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, name, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          $ref: '#/components/schemas/Password'
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    LoginResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          example: 3600
+        user:
+          $ref: '#/components/schemas/User'
+
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          $ref: '#/components/schemas/Password'
+
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, name, password, role]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          $ref: '#/components/schemas/Password'
+        role:
+          $ref: '#/components/schemas/Role'
+
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/Role'
+        isActive:
+          type: boolean
+
+    # ---------- products & inventory
+    Product:
+      type: object
+      required: [id, sku, name, priceCents, stockQuantity, isActive, ratingAverage, ratingCount, version, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        sku:
+          type: string
+          pattern: '^[A-Z0-9-]{3,32}$'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 2000
+        priceCents:
+          type: integer
+          minimum: 0
+        stockQuantity:
+          type: integer
+          minimum: 0
+          description: Available to sell (already excludes stock reserved by unpaid orders)
+        isActive:
+          type: boolean
+        ratingAverage:
+          type: [number, 'null']
+          minimum: 1
+          maximum: 5
+          description: Mean of PUBLISHED reviews, 1 decimal; null when none
+        ratingCount:
+          type: integer
+          minimum: 0
+        version:
+          type: integer
+          minimum: 1
+          description: Increments on every PATCH of the product's editable fields (not on stock movements); ETag is W/"<version>"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateProductRequest:
+      type: object
+      additionalProperties: false
+      required: [sku, name, priceCents]
+      properties:
+        sku:
+          type: string
+          pattern: '^[A-Z0-9-]{3,32}$'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 2000
+        priceCents:
+          type: integer
+          minimum: 0
+        initialStock:
+          type: integer
+          minimum: 0
+          default: 0
+
+    UpdateProductRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 2000
+        priceCents:
+          type: integer
+          minimum: 0
+        isActive:
+          type: boolean
+
+    InventoryReason:
+      type: string
+      enum: [INITIAL, RESTOCK, CORRECTION, DAMAGE, ORDER, ORDER_RELEASE, RETURN]
+      description: ORDER, ORDER_RELEASE and RETURN are system-only.
+
+    InventoryAdjustmentRequest:
+      type: object
+      additionalProperties: false
+      required: [delta, reason]
+      properties:
+        delta:
+          type: integer
+          minimum: -100000
+          maximum: 100000
+          not:
+            const: 0
+        reason:
+          type: string
+          enum: [RESTOCK, CORRECTION, DAMAGE]
+        note:
+          type: string
+          maxLength: 500
+
+    InventoryAdjustment:
+      type: object
+      required: [id, productId, delta, reason, stockAfter, createdBy, createdAt]
+      properties:
+        id:
+          type: integer
+        productId:
+          type: integer
+        delta:
+          type: integer
+        reason:
+          $ref: '#/components/schemas/InventoryReason'
+        note:
+          type: [string, 'null']
+        orderId:
+          type: [integer, 'null']
+        returnId:
+          type: [integer, 'null']
+        stockAfter:
+          type: integer
+          minimum: 0
+        createdBy:
+          type: [integer, 'null']
+          description: User id; null for system actions such as expiry
+        createdAt:
+          type: string
+          format: date-time
+
+    # ---------- cart
+    AddCartItemRequest:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: integer
+          minimum: 1
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999
+
+    UpdateCartItemRequest:
+      type: object
+      additionalProperties: false
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999
+
+    CartItem:
+      type: object
+      required: [productId, sku, name, unitPriceCents, quantity, lineTotalCents, availableStock, isAvailable]
+      properties:
+        productId:
+          type: integer
+        sku:
+          type: string
+        name:
+          type: string
+        unitPriceCents:
+          type: integer
+        quantity:
+          type: integer
+        lineTotalCents:
+          type: integer
+        availableStock:
+          type: integer
+        isAvailable:
+          type: boolean
+
+    Cart:
+      type: object
+      required: [items, totalItems, totalCents, canCheckout, updatedAt]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        totalItems:
+          type: integer
+        totalCents:
+          type: integer
+          description: Send as expectedTotalCents when placing the order
+        canCheckout:
+          type: boolean
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    # ---------- orders
+    OrderStatus:
+      type: string
+      enum: [PENDING_PAYMENT, PAID, FULFILLED, CANCELLED, EXPIRED]
+
+    PaymentStatusSummary:
+      type: string
+      enum: [UNPAID, PAID, PARTIALLY_REFUNDED, REFUNDED]
+      description: Derived from paidCents and refundedCents
+
+    PlaceOrderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        customerId:
+          type: integer
+          minimum: 1
+          description: Required for operators/admins; forbidden for customers (400)
+        expectedTotalCents:
+          type: integer
+          minimum: 0
+          description: Optional. If set and the server-computed total differs, 409 PRICE_CHANGED and nothing changes.
+
+    CancelOrderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+
+    OrderItem:
+      type: object
+      required: [id, productId, sku, name, unitPriceCents, quantity, lineTotalCents, returnedQuantity]
+      properties:
+        id:
+          type: integer
+          description: Referenced by returns
+        productId:
+          type: integer
+        sku:
+          type: string
+        name:
+          type: string
+        unitPriceCents:
+          type: integer
+        quantity:
+          type: integer
+          minimum: 1
+        lineTotalCents:
+          type: integer
+        returnedQuantity:
+          type: integer
+          minimum: 0
+          description: Quantity on returns in REQUESTED, APPROVED or REFUNDED status
+
+    Order:
+      type: object
+      required:
+        - id
+        - status
+        - paymentStatus
+        - customerId
+        - placedBy
+        - items
+        - totalItems
+        - totalCents
+        - paidCents
+        - refundedCents
+        - expiresAt
+        - placedAt
+      properties:
+        id:
+          type: integer
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatusSummary'
+        customerId:
+          type: integer
+          description: Customer the order belongs to
+        placedBy:
+          type: integer
+          description: User who placed it (the customer, or the operator on their behalf)
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        totalItems:
+          type: integer
+        totalCents:
+          type: integer
+        paidCents:
+          type: integer
+          minimum: 0
+        refundedCents:
+          type: integer
+          minimum: 0
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Payment deadline; null once the order leaves PENDING_PAYMENT
+        placedAt:
+          type: string
+          format: date-time
+        paidAt:
+          type: [string, 'null']
+          format: date-time
+        fulfilledAt:
+          type: [string, 'null']
+          format: date-time
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+        cancelReason:
+          type: [string, 'null']
+
+    # ---------- payments & refunds
+    PayOrderRequest:
+      type: object
+      additionalProperties: false
+      required: [method]
+      properties:
+        method:
+          type: string
+          enum: [MOCK_CARD]
+        mockOutcome:
+          type: string
+          enum: [SUCCEED, DECLINE]
+          default: SUCCEED
+          description: Mock provider only; rejected (400) when PAYMENT_PROVIDER is not mock
+
+    Payment:
+      type: object
+      required: [id, orderId, provider, method, amountCents, status, createdAt]
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: integer
+        provider:
+          type: string
+          enum: [MOCK]
+        providerRef:
+          type: [string, 'null']
+          description: Provider transaction id
+        method:
+          type: string
+          enum: [MOCK_CARD]
+        amountCents:
+          type: integer
+        status:
+          type: string
+          enum: [SUCCEEDED, FAILED]
+        failureCode:
+          type: [string, 'null']
+          enum: [CARD_DECLINED, null]
+        createdBy:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amountCents, reason]
+      properties:
+        amountCents:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    Refund:
+      type: object
+      required: [id, orderId, amountCents, reason, source, status, createdAt]
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: integer
+        returnId:
+          type: [integer, 'null']
+        amountCents:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+        source:
+          type: string
+          enum: [MANUAL, RETURN, CANCELLATION]
+        status:
+          type: string
+          enum: [SUCCEEDED]
+          description: Mock provider refunds succeed synchronously
+        createdBy:
+          type: [integer, 'null']
+        createdAt:
+          type: string
+          format: date-time
+
+    # ---------- returns
+    ReturnStatus:
+      type: string
+      enum: [REQUESTED, APPROVED, REJECTED, CANCELLED, REFUNDED]
+
+    ReturnReason:
+      type: string
+      enum: [DAMAGED, WRONG_ITEM, NOT_AS_DESCRIBED, NO_LONGER_NEEDED, OTHER]
+
+    CreateReturnRequest:
+      type: object
+      additionalProperties: false
+      required: [items, reason]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [orderItemId, quantity]
+            properties:
+              orderItemId:
+                type: integer
+                minimum: 1
+              quantity:
+                type: integer
+                minimum: 1
+        reason:
+          $ref: '#/components/schemas/ReturnReason'
+        comment:
+          type: string
+          maxLength: 1000
+
+    ReturnDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 1000
+
+    RejectReturnRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 1000
+
+    ReceiveReturnRequest:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [orderItemId, restock]
+            properties:
+              orderItemId:
+                type: integer
+                minimum: 1
+              restock:
+                type: boolean
+                description: false for damaged goods that cannot be resold
+
+    ReturnItem:
+      type: object
+      required: [orderItemId, productId, sku, name, quantity, unitPriceCents]
+      properties:
+        orderItemId:
+          type: integer
+        productId:
+          type: integer
+        sku:
+          type: string
+        name:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        unitPriceCents:
+          type: integer
+        restocked:
+          type: [boolean, 'null']
+          description: Set when received
+
+    Return:
+      type: object
+      required: [id, orderId, customerId, status, reason, items, refundCents, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+        orderId:
+          type: integer
+        customerId:
+          type: integer
+        status:
+          $ref: '#/components/schemas/ReturnStatus'
+        reason:
+          $ref: '#/components/schemas/ReturnReason'
+        comment:
+          type: [string, 'null']
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReturnItem'
+        refundCents:
+          type: integer
+          description: Σ unitPriceCents × quantity (what will be or was refunded)
+        refundId:
+          type: [integer, 'null']
+        decisionNote:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # ---------- reviews
+    ReviewStatus:
+      type: string
+      enum: [PUBLISHED, HIDDEN]
+
+    CreateReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: string
+          maxLength: 120
+        body:
+          type: string
+          maxLength: 5000
+
+    UpdateReviewRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: [string, 'null']
+          maxLength: 120
+        body:
+          type: [string, 'null']
+          maxLength: 5000
+
+    ModerateReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+        note:
+          type: string
+          maxLength: 500
+
+    Review:
+      type: object
+      required: [id, productId, customerId, authorName, rating, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+        productId:
+          type: integer
+        customerId:
+          type: integer
+        authorName:
+          type: string
+          description: Customer's name at time of reading (no email exposed)
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        title:
+          type: [string, 'null']
+        body:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    # ---------- pagination
+    PageMeta:
+      type: object
+      required: [page, pageSize, total]
+      properties:
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+
+    UserPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    ProductPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    InventoryAdjustmentPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryAdjustment'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    OrderPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Order'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    ReturnPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Return'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    ReviewPage:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Review'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    # ---------- errors
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - INVALID_CREDENTIALS
+                - UNAUTHENTICATED
+                - FORBIDDEN
+                - NOT_FOUND
+                - EMAIL_TAKEN
+                - SKU_TAKEN
+                - SELF_MODIFICATION
+                - INSUFFICIENT_STOCK
+                - NEGATIVE_STOCK
+                - PRODUCT_INACTIVE
+                - CART_EMPTY
+                - CUSTOMER_NOT_FOUND
+                - PRICE_CHANGED
+                - INVALID_ORDER_STATE
+                - ORDER_EXPIRED
+                - REFUND_EXCEEDS_PAID
+                - INVALID_RETURN_STATE
+                - RETURN_WINDOW_CLOSED
+                - RETURN_QUANTITY_EXCEEDED
+                - NOT_VERIFIED_BUYER
+                - ALREADY_REVIEWED
+                - IDEMPOTENCY_KEY_REUSED
+                - IDEMPOTENCY_IN_PROGRESS
+                - PRECONDITION_FAILED
+                - RATE_LIMITED
+                - INTERNAL
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            requestId:
+              type: string
