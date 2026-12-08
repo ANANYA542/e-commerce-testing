@@ -68,6 +68,3 @@ Unpaid orders expire after 15 minutes. A background sweeper in the server return
     │                          # payments, refunds, returns, reviews
     └── tests/                 # integration tests (real Postgres)
 ```
-# e-commerce-testing
-# e-commerce-testing
-# e-commerce-testing
